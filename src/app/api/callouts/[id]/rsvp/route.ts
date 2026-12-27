@@ -1,10 +1,9 @@
+import { jsonError, jsonOk, publicFailure } from "@/lib/http";
 import { isSafeId } from "@/lib/ids";
 import { clip, isStatus, LIMITS } from "@/lib/limits";
 import { getCallout, rsvp } from "@/lib/store";
 
 export const dynamic = "force-dynamic";
-
-const noStore = { "cache-control": "no-store" };
 
 export async function POST(
   request: Request,
@@ -12,23 +11,28 @@ export async function POST(
 ) {
   const { id } = await context.params;
   if (!isSafeId(id)) {
-    return Response.json({ error: "Not found" }, { status: 404, headers: noStore });
+    return jsonError("Not found", 404);
   }
-  const callout = await getCallout(id);
-  if (!callout) {
-    return Response.json({ error: "Not found" }, { status: 404, headers: noStore });
+
+  try {
+    const callout = await getCallout(id);
+    if (!callout) {
+      return jsonError("Not found", 404);
+    }
+  } catch {
+    return jsonError("Could not save reply", 500);
   }
 
   let body: Record<string, unknown>;
   try {
     body = (await request.json()) as Record<string, unknown>;
   } catch {
-    return Response.json({ error: "Bad JSON" }, { status: 400, headers: noStore });
+    return jsonError("Bad JSON", 400);
   }
 
   const status = body.status;
   if (!isStatus(status) || status === "pending") {
-    return Response.json({ error: "Pick I'm In or Can't Make It" }, { status: 400, headers: noStore });
+    return jsonError("Pick I'm In or Can't Make It", 400);
   }
 
   const memberId = clip(body.memberId, 40);
@@ -36,10 +40,10 @@ export async function POST(
   const note = clip(body.note, LIMITS.memberNote);
 
   if (memberId && !isSafeId(memberId)) {
-    return Response.json({ error: "Bad member" }, { status: 400, headers: noStore });
+    return jsonError("Bad member", 400);
   }
   if (!memberId && !name) {
-    return Response.json({ error: "Pick or type your name" }, { status: 400, headers: noStore });
+    return jsonError("Pick or type your name", 400);
   }
 
   try {
@@ -51,12 +55,10 @@ export async function POST(
       note,
     });
     if (!member) {
-      return Response.json({ error: "Could not save reply" }, { status: 404, headers: noStore });
+      return jsonError("Could not save reply", 404);
     }
-    return Response.json({ member }, { headers: noStore });
+    return jsonOk({ member });
   } catch (error) {
-    const message = error instanceof Error ? error.message : "Could not save reply";
-    const http = message === "Crew list is full" ? 429 : 500;
-    return Response.json({ error: message }, { status: http, headers: noStore });
+    return publicFailure(error, "Could not save reply", { "Crew list is full": 429 });
   }
 }

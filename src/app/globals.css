@@ -1,0 +1,207 @@
+* {
+  box-sizing: border-box;
+}
+
+html,
+body {
+  margin: 0;
+  padding: 0;
+  background: #fff;
+  color: #000;
+  font-family: Arial, Helvetica, sans-serif;
+  font-size: 16px;
+  line-height: 1.35;
+}
+
+body {
+  padding: 10px;
+}
+
+main {
+  max-width: 760px;
+}
+
+h1 {
+  font-size: 22px;
+  margin: 0 0 4px;
+}
+
+h2 {
+  font-size: 18px;
+  margin: 14px 0 6px;
+}
+
+p {
+  margin: 0 0 8px;
+}
+
+a {
+  color: #00e;
+}
+
+fieldset,
+.box {
+  border: 1px solid #000;
+  padding: 8px;
+  margin: 0 0 10px;
+}
+
+legend {
+  padding: 0 4px;
+}
+
+label {
+  display: block;
+  margin: 6px 0 2px;
+}
+
+input,
+textarea,
+select,
+button {
+  font: inherit;
+}
+
+input,
+textarea,
+select {
+  width: 100%;
+  padding: 6px;
+  border: 1px solid #000;
+  background: #fff;
+}
+
+textarea {
+  min-height: 72px;
+}
+
+button,
+.btn {
+  display: inline-block;
+  padding: 8px 10px;
+  margin: 3px 4px 3px 0;
+  border: 1px solid #000;
+  background: #eee;
+  color: #000;
+  text-decoration: none;
+  cursor: pointer;
+}
+
+button:disabled {
+  color: #666;
+  cursor: default;
+}
+
+.tiny {
+  font-size: 13px;
+  color: #333;
+}
+
+.row {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  align-items: center;
+}
+
+.counts span {
+  display: inline-block;
+  border: 1px solid #000;
+  padding: 4px 8px;
+  margin: 0 6px 6px 0;
+}
+
+.counts .in {
+  background: #9f9;
+}
+
+.counts .out {
+  background: #f99;
+}
+
+.counts .pending {
+  background: #ff6;
+}
+
+.chip-on {
+  background: #ccc;
+  font-weight: bold;
+}
+
+.roster {
+  margin: 6px 0 10px;
+}
+
+.person {
+  border: 1px solid #000;
+  padding: 8px;
+  margin: 0 0 8px;
+}
+
+.person.in {
+  background: #9f9;
+}
+
+.person.out {
+  background: #f99;
+}
+
+.person.pending {
+  background: #ff6;
+}
+
+.person p {
+  margin: 0 0 6px;
+}
+
+.pill {
+  display: inline-block;
+  border: 1px solid #000;
+  padding: 1px 6px;
+  font-size: 13px;
+}
+
+.names button {
+  display: block;
+  width: 100%;
+  text-align: left;
+  padding: 12px;
+  margin: 0 0 6px;
+  font-size: 18px;
+}
+
+.names button.picked {
+  background: #ccc;
+  font-weight: bold;
+}
+
+.big {
+  display: block;
+  width: 100%;
+  padding: 16px;
+  margin: 8px 0;
+  font-size: 20px;
+}
+
+.big-in {
+  background: #9f9;
+}
+
+.big-out {
+  background: #f99;
+}
+
+.err {
+  color: #900;
+  font-weight: bold;
+}
+
+.ok {
+  font-weight: bold;
+}
+
+@media (min-width: 640px) {
+  body {
+    padding: 16px;
+  }
+}

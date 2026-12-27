@@ -33,7 +33,8 @@ async function copyText(text: string): Promise<boolean> {
   }
 }
 
-export function LeadBoard() {
+export function LeadBoard({ leadToken }: { leadToken: string }) {
+  const leadHeaders = { "x-lead-token": leadToken };
   const [callouts, setCallouts] = useState<CalloutSummary[]>([]);
   const [selectedId, setSelectedId] = useState("ces2027");
   const [detail, setDetail] = useState<CalloutDetail | null>(null);
@@ -57,12 +58,15 @@ export function LeadBoard() {
   }, []);
 
   const loadList = useCallback(async () => {
-    const res = await fetch("/api/callouts", { cache: "no-store" });
+    const res = await fetch("/api/callouts", {
+      cache: "no-store",
+      headers: { "x-lead-token": leadToken },
+    });
     if (!res.ok) throw new Error("Could not load callouts");
     const data = (await res.json()) as { callouts: CalloutSummary[] };
     setCallouts(data.callouts);
     return data.callouts;
-  }, []);
+  }, [leadToken]);
 
   const loadDetail = useCallback(async (id: string) => {
     const res = await fetch(`/api/callouts/${id}`, { cache: "no-store" });
@@ -128,7 +132,7 @@ export function LeadBoard() {
     try {
       const res = await fetch("/api/callouts", {
         method: "POST",
-        headers: { "content-type": "application/json" },
+        headers: { "content-type": "application/json", ...leadHeaders },
         body: JSON.stringify({ jobName, callTime, location, notes, crewText }),
       });
       const data = (await res.json()) as { callout?: CalloutDetail; error?: string };
@@ -140,7 +144,7 @@ export function LeadBoard() {
       setCrewText("");
       setSelectedId(data.callout.id);
       setDetail(data.callout);
-      window.history.replaceState(null, "", `/?id=${data.callout.id}`);
+      window.history.replaceState(null, "", `/lead/${encodeURIComponent(leadToken)}?id=${data.callout.id}`);
       await loadList();
       setFlash("Callout created");
     } catch (err) {
@@ -157,7 +161,7 @@ export function LeadBoard() {
     try {
       const res = await fetch(`/api/callouts/${detail.id}/members`, {
         method: "POST",
-        headers: { "content-type": "application/json" },
+        headers: { "content-type": "application/json", ...leadHeaders },
         body: JSON.stringify({ name: addName }),
       });
       const data = (await res.json()) as { error?: string };
@@ -177,7 +181,7 @@ export function LeadBoard() {
     try {
       const res = await fetch(
         `/api/callouts/${detail.id}/members?memberId=${encodeURIComponent(member.id)}`,
-        { method: "DELETE" },
+        { method: "DELETE", headers: leadHeaders },
       );
       if (!res.ok) throw new Error("Could not remove person");
       await loadDetail(detail.id);
@@ -193,7 +197,7 @@ export function LeadBoard() {
     try {
       const res = await fetch(`/api/callouts/${detail.id}/members`, {
         method: "PATCH",
-        headers: { "content-type": "application/json" },
+        headers: { "content-type": "application/json", ...leadHeaders },
         body: JSON.stringify({ memberId: member.id, status }),
       });
       if (!res.ok) throw new Error("Could not update status");
@@ -215,6 +219,7 @@ export function LeadBoard() {
     <main>
       <h1>Crew Check-In</h1>
       <p className="tiny">v0.1 prototype · lead board · auto-refresh every 3s</p>
+      <p className="tiny">Keep this lead link private. Crew only need the check-in link.</p>
 
       {error ? <p className="err">{error}</p> : null}
       {flash ? <p className="ok">{flash}</p> : null}
@@ -229,7 +234,7 @@ export function LeadBoard() {
               className={item.id === selectedId ? "chip-on" : ""}
               onClick={() => {
                 setSelectedId(item.id);
-                window.history.replaceState(null, "", `/?id=${item.id}`);
+                window.history.replaceState(null, "", `/lead/${encodeURIComponent(leadToken)}?id=${item.id}`);
                 void loadDetail(item.id);
               }}
             >

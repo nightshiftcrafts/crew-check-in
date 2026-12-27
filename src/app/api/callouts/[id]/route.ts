@@ -1,9 +1,8 @@
+import { jsonError, jsonOk } from "@/lib/http";
 import { isSafeId } from "@/lib/ids";
 import { getCallout } from "@/lib/store";
 
 export const dynamic = "force-dynamic";
-
-const noStore = { "cache-control": "no-store" };
 
 export async function GET(
   _request: Request,
@@ -11,11 +10,15 @@ export async function GET(
 ) {
   const { id } = await context.params;
   if (!isSafeId(id)) {
-    return Response.json({ error: "Not found" }, { status: 404, headers: noStore });
+    return jsonError("Not found", 404);
   }
-  const callout = await getCallout(id);
-  if (!callout) {
-    return Response.json({ error: "Not found" }, { status: 404, headers: noStore });
+  try {
+    const callout = await getCallout(id);
+    if (!callout) {
+      return jsonError("Not found", 404);
+    }
+    return jsonOk({ callout });
+  } catch {
+    return jsonError("Could not load this callout", 500);
   }
-  return Response.json({ callout }, { headers: noStore });
 }

@@ -1,9 +1,24 @@
 import { jsonError, jsonOk, publicFailure } from "@/lib/http";
-import { isSafeId } from "@/lib/ids";
+import { isSafeId, isSafeToken } from "@/lib/ids";
 import { clip, isStatus, LIMITS } from "@/lib/limits";
-import { getCallout, rsvp } from "@/lib/store";
+import { getPublicCallout, rsvpWalkUp, rsvpWithToken } from "@/lib/store";
+import type { PublicMember } from "@/lib/types";
 
 export const dynamic = "force-dynamic";
+
+function publicMember(member: {
+  name: string;
+  status: PublicMember["status"];
+  note: string;
+  repliedAt: string | null;
+}): PublicMember {
+  return {
+    name: member.name,
+    status: member.status,
+    note: member.note,
+    repliedAt: member.repliedAt,
+  };
+}
 
 export async function POST(
   request: Request,
@@ -15,7 +30,7 @@ export async function POST(
   }
 
   try {
-    const callout = await getCallout(id);
+    const callout = await getPublicCallout(id, "");
     if (!callout) {
       return jsonError("Not found", 404);
     }
@@ -35,30 +50,46 @@ export async function POST(
     return jsonError("Pick I'm In or Can't Make It", 400);
   }
 
-  const memberId = clip(body.memberId, 40);
+  const token = clip(body.token, 64);
   const name = clip(body.name, LIMITS.memberName);
   const note = clip(body.note, LIMITS.memberNote);
 
-  if (memberId && !isSafeId(memberId)) {
-    return jsonError("Bad member", 400);
+  if (token) {
+    if (!isSafeToken(token)) {
+      return jsonError("This check-in link is not valid.", 404);
+    }
+    try {
+      const member = await rsvpWithToken({
+        calloutId: id,
+        token,
+        status,
+        note,
+      });
+      if (!member) {
+        return jsonError("This check-in link is not valid.", 404);
+      }
+      return jsonOk({ member: publicMember(member) });
+    } catch {
+      return jsonError("Could not save reply", 500);
+    }
   }
-  if (!memberId && !name) {
-    return jsonError("Pick or type your name", 400);
+
+  if (!name) {
+    return jsonError("Use your private check-in link, or type your name if you are not on the list.", 400);
   }
 
   try {
-    const member = await rsvp({
+    const member = await rsvpWalkUp({
       calloutId: id,
-      memberId: memberId || undefined,
-      name: name || undefined,
+      name,
       status,
       note,
     });
-    if (!member) {
-      return jsonError("Could not save reply", 404);
-    }
-    return jsonOk({ member });
+    return jsonOk({ member: publicMember(member), token: member.token });
   } catch (error) {
-    return publicFailure(error, "Could not save reply", { "Crew list is full": 429 });
+    return publicFailure(error, "Could not save reply", {
+      "Crew list is full": 429,
+      "Use your private check-in link": 409,
+    });
   }
 }

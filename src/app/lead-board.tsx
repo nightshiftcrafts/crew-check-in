@@ -69,11 +69,14 @@ export function LeadBoard({ leadToken }: { leadToken: string }) {
   }, [leadToken]);
 
   const loadDetail = useCallback(async (id: string) => {
-    const res = await fetch(`/api/callouts/${id}`, { cache: "no-store" });
+    const res = await fetch(`/api/callouts/${id}`, {
+      cache: "no-store",
+      headers: { "x-lead-token": leadToken },
+    });
     if (!res.ok) throw new Error("Could not load this callout");
     const data = (await res.json()) as { callout: CalloutDetail };
     setDetail(data.callout);
-  }, []);
+  }, [leadToken]);
 
   const refresh = useCallback(async () => {
     try {
@@ -367,7 +370,7 @@ export function LeadBoard({ leadToken }: { leadToken: string }) {
                   <button
                     type="button"
                     onClick={() =>
-                      void flashCopy("Personal link", `${origin}/c/${detail.id}?m=${member.id}`)
+                      void flashCopy("Personal link", `${origin}/c/${detail.id}?m=${member.token}`)
                     }
                   >
                     Copy Personal Link

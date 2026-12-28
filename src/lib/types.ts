@@ -7,6 +7,14 @@ export type Member = {
   status: MemberStatus;
   note: string;
   repliedAt: string | null;
+  token: string;
+};
+
+export type PublicMember = {
+  name: string;
+  status: MemberStatus;
+  note: string;
+  repliedAt: string | null;
 };
 
 export type Callout = {
@@ -27,4 +35,8 @@ export type CalloutSummary = Callout & {
 
 export type CalloutDetail = Callout & {
   members: Member[];
+};
+
+export type PublicCallout = Callout & {
+  me: PublicMember | null;
 };

@@ -1,7 +1,7 @@
 "use client";
 
-import { useEffect, useMemo, useState } from "react";
-import type { CalloutDetail, Member, MemberStatus } from "@/lib/types";
+import { useEffect, useState } from "react";
+import type { MemberStatus, PublicCallout, PublicMember } from "@/lib/types";
 
 function statusLabel(status: MemberStatus): string {
   if (status === "in") return "I'm In";
@@ -9,31 +9,31 @@ function statusLabel(status: MemberStatus): string {
   return "Pending";
 }
 
-export function CrewRsvp({ calloutId, memberId }: { calloutId: string; memberId: string }) {
-  const [detail, setDetail] = useState<CalloutDetail | null>(null);
+export function CrewRsvp({ calloutId, memberToken }: { calloutId: string; memberToken: string }) {
+  const [detail, setDetail] = useState<PublicCallout | null>(null);
   const [error, setError] = useState("");
-  const [pickedId, setPickedId] = useState(memberId);
+  const [token, setToken] = useState(memberToken);
   const [typedName, setTypedName] = useState("");
   const [note, setNote] = useState("");
-  const [saved, setSaved] = useState<Member | null>(null);
+  const [saved, setSaved] = useState<PublicMember | null>(null);
   const [busy, setBusy] = useState(false);
   const [editing, setEditing] = useState(false);
+  const [privateLink, setPrivateLink] = useState("");
 
   useEffect(() => {
     let cancelled = false;
     async function load() {
       try {
-        const res = await fetch(`/api/callouts/${calloutId}`, { cache: "no-store" });
-        const data = (await res.json()) as { callout?: CalloutDetail; error?: string };
+        const query = memberToken ? `?m=${encodeURIComponent(memberToken)}` : "";
+        const res = await fetch(`/api/callouts/${calloutId}${query}`, { cache: "no-store" });
+        const data = (await res.json()) as { callout?: PublicCallout; error?: string };
         if (!res.ok || !data.callout) throw new Error(data.error || "Callout not found");
         if (cancelled) return;
         setDetail(data.callout);
-        const me = data.callout.members.find((m) => m.id === memberId);
-        if (me) {
-          setPickedId(me.id);
-          setNote(me.note);
-          if (me.status !== "pending") {
-            setSaved(me);
+        if (data.callout.me) {
+          setNote(data.callout.me.note);
+          if (data.callout.me.status !== "pending") {
+            setSaved(data.callout.me);
           }
         }
         setError("");
@@ -45,18 +45,13 @@ export function CrewRsvp({ calloutId, memberId }: { calloutId: string; memberId:
     return () => {
       cancelled = true;
     };
-  }, [calloutId, memberId]);
-
-  const picked = useMemo(
-    () => detail?.members.find((m) => m.id === pickedId) ?? null,
-    [detail, pickedId],
-  );
+  }, [calloutId, memberToken]);
 
   async function submit(status: "in" | "out") {
     if (!detail) return;
     const name = typedName.trim();
-    if (!pickedId && !name) {
-      setError("Pick your name, or type it if you are not on the list.");
+    if (!token && !name) {
+      setError("Use your private check-in link, or type your name if you are not on the list.");
       return;
     }
     setBusy(true);
@@ -66,17 +61,22 @@ export function CrewRsvp({ calloutId, memberId }: { calloutId: string; memberId:
         method: "POST",
         headers: { "content-type": "application/json" },
         body: JSON.stringify({
-          memberId: pickedId || undefined,
-          name: pickedId ? undefined : name,
+          token: token || undefined,
+          name: token ? undefined : name,
           status,
           note,
         }),
       });
-      const data = (await res.json()) as { member?: Member; error?: string };
+      const data = (await res.json()) as { member?: PublicMember; token?: string; error?: string };
       if (!res.ok || !data.member) throw new Error(data.error || "Could not save");
       setSaved(data.member);
-      setPickedId(data.member.id);
       setEditing(false);
+      if (data.token) {
+        setToken(data.token);
+        const next = `${window.location.origin}/c/${detail.id}?m=${encodeURIComponent(data.token)}`;
+        setPrivateLink(next);
+        window.history.replaceState(null, "", `/c/${detail.id}?m=${encodeURIComponent(data.token)}`);
+      }
     } catch (err) {
       setError(err instanceof Error ? err.message : "Could not save");
     } finally {
@@ -103,11 +103,12 @@ export function CrewRsvp({ calloutId, memberId }: { calloutId: string; memberId:
   }
 
   const showForm = !saved || editing;
+  const me = saved ?? detail.me;
 
   return (
     <main>
       <h1>Crew Check-In</h1>
-      <p className="tiny">v0.1 · tap your name, then I&apos;m In or Can&apos;t Make It</p>
+      <p className="tiny">v0.1 · use your private check-in link, then I&apos;m In or Can&apos;t Make It</p>
 
       <fieldset>
         <legend>Callout</legend>
@@ -129,6 +130,11 @@ export function CrewRsvp({ calloutId, memberId }: { calloutId: string; memberId:
           </p>
           {saved.note ? <p>Note: {saved.note}</p> : null}
           <p className={saved.status === "in" ? "ok" : "err"}>Saved. You can change this if plans change.</p>
+          {privateLink ? (
+            <p className="tiny">
+              Save your private check-in link: <a href={privateLink}>{privateLink}</a>
+            </p>
+          ) : null}
           <p>
             <button type="button" onClick={() => setEditing(true)}>
               Update my reply
@@ -139,61 +145,46 @@ export function CrewRsvp({ calloutId, memberId }: { calloutId: string; memberId:
         <>
           <fieldset>
             <legend>Who are you?</legend>
-            {memberId && picked ? (
+            {token && me ? (
               <p>
-                You are checking in as <b>{picked.name}</b>.
+                You are checking in as <b>{me.name}</b>.
               </p>
             ) : (
               <>
-                <div className="names">
-                  {detail.members.map((member) => (
-                    <button
-                      key={member.id}
-                      type="button"
-                      className={pickedId === member.id ? "picked" : ""}
-                      onClick={() => {
-                        setPickedId(member.id);
-                        setTypedName("");
-                        setNote(member.note);
-                      }}
-                    >
-                      {member.name}
-                      {member.status !== "pending" ? ` (${statusLabel(member.status)})` : ""}
-                    </button>
-                  ))}
-                </div>
+                <p>Open the private check-in link your lead sent you. This shared page cannot change someone else&apos;s reply.</p>
                 <label htmlFor="typedName">Not on the list? Type your name</label>
                 <input
                   id="typedName"
                   value={typedName}
-                  onChange={(e) => {
-                    setTypedName(e.target.value);
-                    if (e.target.value.trim()) setPickedId("");
-                  }}
+                  onChange={(e) => setTypedName(e.target.value)}
                 />
               </>
             )}
           </fieldset>
 
-          <label htmlFor="note">Optional note, e.g. running 15 min late</label>
-          <input id="note" value={note} onChange={(e) => setNote(e.target.value)} />
+          {token || typedName.trim() ? (
+            <>
+              <label htmlFor="note">Optional note, e.g. running 15 min late</label>
+              <input id="note" value={note} onChange={(e) => setNote(e.target.value)} />
 
-          <button
-            type="button"
-            className="big big-in"
-            disabled={busy}
-            onClick={() => void submit("in")}
-          >
-            I&apos;m In
-          </button>
-          <button
-            type="button"
-            className="big big-out"
-            disabled={busy}
-            onClick={() => void submit("out")}
-          >
-            Can&apos;t Make It
-          </button>
+              <button
+                type="button"
+                className="big big-in"
+                disabled={busy}
+                onClick={() => void submit("in")}
+              >
+                I&apos;m In
+              </button>
+              <button
+                type="button"
+                className="big big-out"
+                disabled={busy}
+                onClick={() => void submit("out")}
+              >
+                Can&apos;t Make It
+              </button>
+            </>
+          ) : null}
         </>
       )}
     </main>

@@ -9,5 +9,5 @@ export default async function CrewPage({
 }) {
   const { id } = await params;
   const query = await searchParams;
-  return <CrewRsvp calloutId={id} memberId={query.m ?? ""} />;
+  return <CrewRsvp calloutId={id} memberToken={query.m ?? ""} />;
 }

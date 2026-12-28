@@ -1,7 +1,15 @@
 import { sql } from "./db";
-import { newId } from "./ids";
+import { newId, newToken } from "./ids";
 import { LIMITS, parseCrewList } from "./limits";
-import type { Callout, CalloutDetail, CalloutSummary, Member, MemberStatus } from "./types";
+import type {
+  Callout,
+  CalloutDetail,
+  CalloutSummary,
+  Member,
+  MemberStatus,
+  PublicCallout,
+  PublicMember,
+} from "./types";
 
 type CalloutRow = {
   id: string;
@@ -19,6 +27,7 @@ type MemberRow = {
   status: string;
   note: string;
   replied_at: Date | string | null;
+  token: string | null;
 };
 
 type SummaryRow = CalloutRow & {
@@ -56,11 +65,41 @@ function mapMember(row: MemberRow): Member {
     status,
     note: row.note,
     repliedAt: iso(row.replied_at),
+    token: row.token ?? "",
+  };
+}
+
+function mapPublicMember(row: MemberRow): PublicMember {
+  const member = mapMember(row);
+  return {
+    name: member.name,
+    status: member.status,
+    note: member.note,
+    repliedAt: member.repliedAt,
   };
 }
 
 function num(value: string | number): number {
   return typeof value === "number" ? value : Number(value) || 0;
+}
+
+async function ensureMemberTokens(): Promise<void> {
+  const missing = await sql<{ id: string }>(
+    `select id from members where token is null or token = ''`,
+  );
+  for (const row of missing) {
+    for (let attempt = 0; attempt < 5; attempt += 1) {
+      try {
+        await sql(
+          `update members set token = $1 where id = $2 and (token is null or token = '')`,
+          [newToken(), row.id],
+        );
+        break;
+      } catch {
+        // Unique collision is rare; try another token.
+      }
+    }
+  }
 }
 
 export async function listCallouts(): Promise<CalloutSummary[]> {
@@ -86,6 +125,7 @@ export async function listCallouts(): Promise<CalloutSummary[]> {
 }
 
 export async function getCallout(id: string): Promise<CalloutDetail | null> {
+  await ensureMemberTokens();
   const rows = await sql<CalloutRow>(
     `select id, job_name, call_time, location, notes, created_at
      from callouts where id = $1`,
@@ -94,12 +134,37 @@ export async function getCallout(id: string): Promise<CalloutDetail | null> {
   const row = rows[0];
   if (!row) return null;
   const members = await sql<MemberRow>(
-    `select id, callout_id, name, status, note, replied_at
+    `select id, callout_id, name, status, note, replied_at, token
      from members where callout_id = $1
      order by created_at asc, name asc`,
     [id],
   );
   return { ...mapCallout(row), members: members.map(mapMember) };
+}
+
+export async function getPublicCallout(
+  id: string,
+  memberToken: string,
+): Promise<PublicCallout | null> {
+  await ensureMemberTokens();
+  const rows = await sql<CalloutRow>(
+    `select id, job_name, call_time, location, notes, created_at
+     from callouts where id = $1`,
+    [id],
+  );
+  const row = rows[0];
+  if (!row) return null;
+  let me: PublicMember | null = null;
+  if (memberToken) {
+    const members = await sql<MemberRow>(
+      `select id, callout_id, name, status, note, replied_at, token
+       from members where callout_id = $1 and token = $2
+       limit 1`,
+      [id, memberToken],
+    );
+    if (members[0]) me = mapPublicMember(members[0]);
+  }
+  return { ...mapCallout(row), me };
 }
 
 export async function createCallout(input: {
@@ -122,8 +187,8 @@ export async function createCallout(input: {
   );
   for (const name of names) {
     await sql(
-      `insert into members (id, callout_id, name, status) values ($1, $2, $3, 'pending')`,
-      [newId(10), id, name],
+      `insert into members (id, callout_id, name, status, token) values ($1, $2, $3, 'pending', $4)`,
+      [newId(10), id, name, newToken()],
     );
   }
   const created = await getCallout(id);
@@ -132,8 +197,9 @@ export async function createCallout(input: {
 }
 
 export async function addMember(calloutId: string, name: string): Promise<Member> {
+  await ensureMemberTokens();
   const existing = await sql<MemberRow>(
-    `select id, callout_id, name, status, note, replied_at
+    `select id, callout_id, name, status, note, replied_at, token
      from members
      where callout_id = $1 and lower(name) = lower($2)
      limit 1`,
@@ -150,15 +216,27 @@ export async function addMember(calloutId: string, name: string): Promise<Member
   }
   const id = newId(10);
   await sql(
-    `insert into members (id, callout_id, name, status) values ($1, $2, $3, 'pending')`,
-    [id, calloutId, name],
+    `insert into members (id, callout_id, name, status, token) values ($1, $2, $3, 'pending', $4)`,
+    [id, calloutId, name, newToken()],
   );
   const rows = await sql<MemberRow>(
-    `select id, callout_id, name, status, note, replied_at from members where id = $1`,
+    `select id, callout_id, name, status, note, replied_at, token from members where id = $1`,
     [id],
   );
   if (!rows[0]) throw new Error("Member was not saved");
   return mapMember(rows[0]);
+}
+
+export async function findMemberByName(calloutId: string, name: string): Promise<Member | null> {
+  await ensureMemberTokens();
+  const rows = await sql<MemberRow>(
+    `select id, callout_id, name, status, note, replied_at, token
+     from members
+     where callout_id = $1 and lower(name) = lower($2)
+     limit 1`,
+    [calloutId, name],
+  );
+  return rows[0] ? mapMember(rows[0]) : null;
 }
 
 export async function removeMember(calloutId: string, memberId: string): Promise<boolean> {
@@ -182,29 +260,51 @@ export async function setMemberStatus(input: {
          note = case when $4::text is null then note else $4 end,
          replied_at = case when $3 = 'pending' then null else now() end
      where id = $1 and callout_id = $2
-     returning id, callout_id, name, status, note, replied_at`,
+     returning id, callout_id, name, status, note, replied_at, token`,
     [input.memberId, input.calloutId, input.status, note],
   );
   return rows[0] ? mapMember(rows[0]) : null;
 }
 
-export async function rsvp(input: {
+export async function rsvpWithToken(input: {
   calloutId: string;
-  memberId?: string;
-  name?: string;
+  token: string;
   status: MemberStatus;
   note: string;
 }): Promise<Member | null> {
-  let memberId = input.memberId ?? "";
-  if (!memberId && input.name) {
-    const member = await addMember(input.calloutId, input.name);
-    memberId = member.id;
-  }
-  if (!memberId) return null;
+  await ensureMemberTokens();
+  const rows = await sql<MemberRow>(
+    `select id, callout_id, name, status, note, replied_at, token
+     from members where callout_id = $1 and token = $2
+     limit 1`,
+    [input.calloutId, input.token],
+  );
+  if (!rows[0]) return null;
   return setMemberStatus({
     calloutId: input.calloutId,
-    memberId,
+    memberId: rows[0].id,
     status: input.status,
     note: input.note,
   });
+}
+
+export async function rsvpWalkUp(input: {
+  calloutId: string;
+  name: string;
+  status: MemberStatus;
+  note: string;
+}): Promise<Member> {
+  const existing = await findMemberByName(input.calloutId, input.name);
+  if (existing) {
+    throw new Error("Use your private check-in link");
+  }
+  const member = await addMember(input.calloutId, input.name);
+  const updated = await setMemberStatus({
+    calloutId: input.calloutId,
+    memberId: member.id,
+    status: input.status,
+    note: input.note,
+  });
+  if (!updated) throw new Error("Could not save reply");
+  return updated;
 }

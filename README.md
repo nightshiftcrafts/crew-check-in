@@ -3,7 +3,7 @@
 Field-crew callout confirmations.
 
 - Public landing: `/`
-- Lead board: `/lead/<lead-token>`
+- Lead board: `/lead/<lead-token>`, or enter the lead passphrase on `/`
 - Crew group link: `/c/<calloutId>`
 - Private check-in link: `/c/<calloutId>?m=<memberToken>`
 

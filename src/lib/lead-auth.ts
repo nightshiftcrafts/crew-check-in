@@ -12,6 +12,39 @@ function tokensMatch(given: string, expected: string): boolean {
   return timingSafeEqual(a, b);
 }
 
+function stripWrappingQuotes(value: string): string {
+  if (value.length < 2) return value;
+  const first = value[0];
+  const last = value[value.length - 1];
+  if ((first === '"' && last === '"') || (first === "'" && last === "'")) {
+    return value.slice(1, -1);
+  }
+  return value;
+}
+
+function decodeLeadToken(value: string): string {
+  if (!value.includes("%")) return value;
+  try {
+    return decodeURIComponent(value);
+  } catch {
+    // Keep the trimmed raw value when it is not valid URI encoding.
+    return value;
+  }
+}
+
+export function normalizeLeadToken(raw: string): string {
+  let value = raw.trim();
+  if (!value) return "";
+  value = stripWrappingQuotes(value).trim();
+  value = decodeLeadToken(value).trim();
+  value = stripWrappingQuotes(value).trim();
+  return value;
+}
+
+export function canonicalLeadToken(raw: string): string {
+  return normalizeLeadToken(raw).toLowerCase();
+}
+
 export function leadTokenFromRequest(request: Request): string {
   const header = request.headers.get("x-lead-token")?.trim() ?? "";
   if (header) return header;
@@ -37,35 +70,25 @@ async function localLeadToken(): Promise<string> {
 }
 
 export async function expectedLeadToken(): Promise<string | null> {
-  const fromEnv = process.env.LEAD_TOKEN?.trim() ?? "";
+  const fromEnv = normalizeLeadToken(process.env.LEAD_TOKEN ?? "");
   if (fromEnv) return fromEnv;
   if (published) return null;
   return localLeadToken();
 }
 
-export function normalizeLeadToken(raw: string): string {
-  let value = raw.trim();
-  if (!value) return "";
-  try {
-    value = decodeURIComponent(value).trim();
-  } catch {
-    // Keep the trimmed raw value when it is not valid URI encoding.
-  }
-  return value;
-}
-
 export async function leadTokenMatches(given: string): Promise<boolean> {
   const expected = await expectedLeadToken();
-  const token = normalizeLeadToken(given);
-  if (!expected || !token) return false;
-  return tokensMatch(token, expected);
+  const token = canonicalLeadToken(given);
+  const canonicalExpected = expected ? canonicalLeadToken(expected) : "";
+  if (!canonicalExpected || !token) return false;
+  return tokensMatch(token, canonicalExpected);
 }
 
 export async function requireLead(request: Request): Promise<Response | null> {
   const expected = await expectedLeadToken();
   if (!expected) return jsonError("Lead link is not set up", 503);
   const given = leadTokenFromRequest(request);
-  if (!given || !tokensMatch(given, expected)) {
+  if (!given || !(await leadTokenMatches(given))) {
     return jsonError("Lead link required", 401);
   }
   return null;

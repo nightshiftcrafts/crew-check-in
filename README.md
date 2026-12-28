@@ -1,6 +1,6 @@
 # Crew Check-In
 
-v0.1 prototype for work-crew callout confirmations.
+Field-crew callout confirmations.
 
 - Public landing: `/`
 - Lead board: `/lead/<lead-token>`

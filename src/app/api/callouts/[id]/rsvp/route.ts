@@ -8,12 +8,14 @@ export const dynamic = "force-dynamic";
 
 function publicMember(member: {
   name: string;
+  role: string;
   status: PublicMember["status"];
   note: string;
   repliedAt: string | null;
 }): PublicMember {
   return {
     name: member.name,
+    role: member.role,
     status: member.status,
     note: member.note,
     repliedAt: member.repliedAt,
@@ -47,7 +49,7 @@ export async function POST(
 
   const status = body.status;
   if (!isStatus(status) || status === "pending") {
-    return jsonError("Pick I'm In or Can't Make It", 400);
+    return jsonError("Pick Confirm, Running Late, or Can't Make It", 400);
   }
 
   const token = clip(body.token, 64);

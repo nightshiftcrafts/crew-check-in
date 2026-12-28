@@ -4,6 +4,8 @@ export const LIMITS = {
   location: 160,
   notes: 500,
   memberName: 80,
+  memberRole: 80,
+  memberPhone: 40,
   memberNote: 160,
   crewPaste: 4000,
   maxCallouts: 40,
@@ -29,6 +31,6 @@ export function parseCrewList(text: string): string[] {
   return names;
 }
 
-export function isStatus(value: unknown): value is "pending" | "in" | "out" {
-  return value === "pending" || value === "in" || value === "out";
+export function isStatus(value: unknown): value is "pending" | "in" | "late" | "out" {
+  return value === "pending" || value === "in" || value === "late" || value === "out";
 }

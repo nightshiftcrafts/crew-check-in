@@ -13,8 +13,11 @@ export default async function LeadPage({
   if (!ok) {
     return (
       <main>
+        <p className="eyebrow">Field crew</p>
         <h1>Crew Check-In</h1>
-        <p className="err">This lead link is not valid.</p>
+        <section className="card">
+          <p className="err">This lead link is not valid.</p>
+        </section>
       </main>
     );
   }

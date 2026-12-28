@@ -1,12 +1,17 @@
 "use client";
 
 import { useEffect, useState } from "react";
+import { StatusPill } from "../../status-pill";
+import { statusLabel } from "@/lib/status";
 import type { MemberStatus, PublicCallout, PublicMember } from "@/lib/types";
 
-function statusLabel(status: MemberStatus): string {
-  if (status === "in") return "I'm In";
-  if (status === "out") return "Can't Make It";
-  return "Pending";
+const ETA_CHIPS = ["+15 min", "+30 min", "+1 hr"] as const;
+
+function formatWhen(value: string | null): string {
+  if (!value) return "";
+  const date = new Date(value);
+  if (Number.isNaN(date.getTime())) return value;
+  return date.toLocaleString();
 }
 
 export function CrewRsvp({ calloutId, memberToken }: { calloutId: string; memberToken: string }) {
@@ -15,6 +20,8 @@ export function CrewRsvp({ calloutId, memberToken }: { calloutId: string; member
   const [token, setToken] = useState(memberToken);
   const [typedName, setTypedName] = useState("");
   const [note, setNote] = useState("");
+  const [eta, setEta] = useState("");
+  const [lateOpen, setLateOpen] = useState(false);
   const [saved, setSaved] = useState<PublicMember | null>(null);
   const [busy, setBusy] = useState(false);
   const [editing, setEditing] = useState(false);
@@ -47,11 +54,20 @@ export function CrewRsvp({ calloutId, memberToken }: { calloutId: string; member
     };
   }, [calloutId, memberToken]);
 
-  async function submit(status: "in" | "out") {
+  function composedNote(status: MemberStatus): string {
+    if (status !== "late") return note.trim();
+    return [eta, note.trim()].filter(Boolean).join(" · ");
+  }
+
+  async function submit(status: "in" | "late" | "out") {
     if (!detail) return;
     const name = typedName.trim();
     if (!token && !name) {
       setError("Use your private check-in link, or type your name if you are not on the list.");
+      return;
+    }
+    if (status === "late" && !lateOpen) {
+      setLateOpen(true);
       return;
     }
     setBusy(true);
@@ -64,13 +80,14 @@ export function CrewRsvp({ calloutId, memberToken }: { calloutId: string; member
           token: token || undefined,
           name: token ? undefined : name,
           status,
-          note,
+          note: composedNote(status),
         }),
       });
       const data = (await res.json()) as { member?: PublicMember; token?: string; error?: string };
       if (!res.ok || !data.member) throw new Error(data.error || "Could not save");
       setSaved(data.member);
       setEditing(false);
+      setLateOpen(false);
       if (data.token) {
         setToken(data.token);
         const next = `${window.location.origin}/c/${detail.id}?m=${encodeURIComponent(data.token)}`;
@@ -87,8 +104,11 @@ export function CrewRsvp({ calloutId, memberToken }: { calloutId: string; member
   if (error && !detail) {
     return (
       <main>
+        <p className="eyebrow">Field crew</p>
         <h1>Crew Check-In</h1>
-        <p className="err">{error}</p>
+        <section className="card">
+          <p className="err">{error}</p>
+        </section>
       </main>
     );
   }
@@ -96,8 +116,9 @@ export function CrewRsvp({ calloutId, memberToken }: { calloutId: string; member
   if (!detail) {
     return (
       <main>
+        <p className="eyebrow">Field crew</p>
         <h1>Crew Check-In</h1>
-        <p>Loading…</p>
+        <p className="muted">Loading…</p>
       </main>
     );
   }
@@ -107,74 +128,105 @@ export function CrewRsvp({ calloutId, memberToken }: { calloutId: string; member
 
   return (
     <main>
-      <h1>Crew Check-In</h1>
-      <p className="tiny">v0.1 · use your private check-in link, then I&apos;m In or Can&apos;t Make It</p>
+      <div className="brand">
+        <div>
+          <p className="eyebrow">Field crew</p>
+          <h1>Crew Check-In</h1>
+        </div>
+      </div>
 
-      <fieldset>
-        <legend>Callout</legend>
-        <p>
-          <b>{detail.jobName}</b>
-        </p>
-        <p>When: {detail.callTime}</p>
-        <p>Where: {detail.location}</p>
-        {detail.notes ? <p>Notes: {detail.notes}</p> : null}
-      </fieldset>
+      <section className="card">
+        <h2>{detail.jobName}</h2>
+        <p className="muted">{detail.callTime}</p>
+        <p>{detail.location}</p>
+        {detail.notes ? <p className="tiny">{detail.notes}</p> : null}
+        {me ? (
+          <p>
+            Checking in as <b>{me.name}</b>
+            {me.role ? <span className="muted"> · {me.role}</span> : null}
+          </p>
+        ) : null}
+      </section>
 
       {error ? <p className="err">{error}</p> : null}
 
       {!showForm && saved ? (
-        <fieldset>
-          <legend>Your reply</legend>
-          <p>
+        <section className="card">
+          <StatusPill status={saved.status} />
+          <p style={{ marginTop: 12 }}>
             {saved.name}: <b>{statusLabel(saved.status)}</b>
           </p>
           {saved.note ? <p>Note: {saved.note}</p> : null}
-          <p className={saved.status === "in" ? "ok" : "err"}>Saved. You can change this if plans change.</p>
+          {saved.repliedAt ? <p className="tiny">Recorded {formatWhen(saved.repliedAt)}</p> : null}
+          <p className="ok">Saved. You can update this if plans change.</p>
           {privateLink ? (
             <p className="tiny">
               Save your private check-in link: <a href={privateLink}>{privateLink}</a>
             </p>
           ) : null}
-          <p>
-            <button type="button" onClick={() => setEditing(true)}>
-              Update my reply
-            </button>
-          </p>
-        </fieldset>
+          <button type="button" className="btn-primary" onClick={() => setEditing(true)}>
+            Update response
+          </button>
+        </section>
       ) : (
-        <>
-          <fieldset>
-            <legend>Who are you?</legend>
-            {token && me ? (
-              <p>
-                You are checking in as <b>{me.name}</b>.
-              </p>
-            ) : (
-              <>
-                <p>Open the private check-in link your lead sent you. This shared page cannot change someone else&apos;s reply.</p>
-                <label htmlFor="typedName">Not on the list? Type your name</label>
-                <input
-                  id="typedName"
-                  value={typedName}
-                  onChange={(e) => setTypedName(e.target.value)}
-                />
-              </>
-            )}
-          </fieldset>
+        <section className="card stack">
+          {token && me ? (
+            <p className="muted">Tap a response for this callout.</p>
+          ) : (
+            <>
+              <p>Open the private check-in link your lead sent you. This shared page cannot change someone else&apos;s reply.</p>
+              <label htmlFor="typedName">Not on the list? Type your name</label>
+              <input
+                id="typedName"
+                value={typedName}
+                onChange={(e) => setTypedName(e.target.value)}
+              />
+            </>
+          )}
 
           {token || typedName.trim() ? (
             <>
-              <label htmlFor="note">Optional note, e.g. running 15 min late</label>
-              <input id="note" value={note} onChange={(e) => setNote(e.target.value)} />
-
               <button
                 type="button"
                 className="big big-in"
                 disabled={busy}
                 onClick={() => void submit("in")}
               >
-                I&apos;m In
+                Confirm / I&apos;m In
               </button>
+              <button
+                type="button"
+                className="big big-late"
+                disabled={busy}
+                onClick={() => void submit("late")}
+              >
+                Running Late
+              </button>
+              {lateOpen ? (
+                <div className="stack">
+                  <p className="tiny">Quick ETA</p>
+                  <div className="eta">
+                    {ETA_CHIPS.map((chip) => (
+                      <button
+                        key={chip}
+                        type="button"
+                        className={eta === chip ? "chip-on" : "chip"}
+                        onClick={() => setEta(chip)}
+                      >
+                        {chip}
+                      </button>
+                    ))}
+                  </div>
+                  <button
+                    type="button"
+                    className="btn-primary btn-late"
+                    disabled={busy}
+                    onClick={() => void submit("late")}
+                  >
+                    Save Running Late
+                  </button>
+                </div>
+              ) : null}
               <button
                 type="button"
                 className="big big-out"
@@ -183,9 +235,16 @@ export function CrewRsvp({ calloutId, memberToken }: { calloutId: string; member
               >
                 Can&apos;t Make It
               </button>
+              <label htmlFor="note">Optional note</label>
+              <input
+                id="note"
+                value={note}
+                onChange={(e) => setNote(e.target.value)}
+                placeholder="Gate code, delay reason, etc."
+              />
             </>
           ) : null}
-        </>
+        </section>
       )}
     </main>
   );

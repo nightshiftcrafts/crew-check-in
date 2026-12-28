@@ -1,3 +1,5 @@
+import { LeadEntry } from "./lead-entry";
+
 export default function Home() {
   return (
     <main>
@@ -15,7 +17,8 @@ export default function Home() {
         </section>
         <section className="card">
           <h2>Lead</h2>
-          <p>Open your private lead link to manage the board.</p>
+          <p>Enter your lead passphrase to open the board on this phone.</p>
+          <LeadEntry />
         </section>
       </div>
     </main>

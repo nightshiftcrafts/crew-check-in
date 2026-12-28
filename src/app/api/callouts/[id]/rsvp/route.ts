@@ -1,10 +1,26 @@
-import { isSafeId } from "@/lib/ids";
+import { jsonError, jsonOk, publicFailure } from "@/lib/http";
+import { isSafeId, isSafeToken } from "@/lib/ids";
 import { clip, isStatus, LIMITS } from "@/lib/limits";
-import { getCallout, rsvp } from "@/lib/store";
+import { getPublicCallout, rsvpWalkUp, rsvpWithToken } from "@/lib/store";
+import type { PublicMember } from "@/lib/types";
 
 export const dynamic = "force-dynamic";
 
-const noStore = { "cache-control": "no-store" };
+function publicMember(member: {
+  name: string;
+  role: string;
+  status: PublicMember["status"];
+  note: string;
+  repliedAt: string | null;
+}): PublicMember {
+  return {
+    name: member.name,
+    role: member.role,
+    status: member.status,
+    note: member.note,
+    repliedAt: member.repliedAt,
+  };
+}
 
 export async function POST(
   request: Request,
@@ -12,51 +28,70 @@ export async function POST(
 ) {
   const { id } = await context.params;
   if (!isSafeId(id)) {
-    return Response.json({ error: "Not found" }, { status: 404, headers: noStore });
+    return jsonError("Not found", 404);
   }
-  const callout = await getCallout(id);
-  if (!callout) {
-    return Response.json({ error: "Not found" }, { status: 404, headers: noStore });
+
+  try {
+    const callout = await getPublicCallout(id, "");
+    if (!callout) {
+      return jsonError("Not found", 404);
+    }
+  } catch {
+    return jsonError("Could not save reply", 500);
   }
 
   let body: Record<string, unknown>;
   try {
     body = (await request.json()) as Record<string, unknown>;
   } catch {
-    return Response.json({ error: "Bad JSON" }, { status: 400, headers: noStore });
+    return jsonError("Bad JSON", 400);
   }
 
   const status = body.status;
   if (!isStatus(status) || status === "pending") {
-    return Response.json({ error: "Pick I'm In or Can't Make It" }, { status: 400, headers: noStore });
+    return jsonError("Pick Confirm, Running Late, or Can't Make It", 400);
   }
 
-  const memberId = clip(body.memberId, 40);
+  const token = clip(body.token, 64);
   const name = clip(body.name, LIMITS.memberName);
   const note = clip(body.note, LIMITS.memberNote);
 
-  if (memberId && !isSafeId(memberId)) {
-    return Response.json({ error: "Bad member" }, { status: 400, headers: noStore });
+  if (token) {
+    if (!isSafeToken(token)) {
+      return jsonError("This check-in link is not valid.", 404);
+    }
+    try {
+      const member = await rsvpWithToken({
+        calloutId: id,
+        token,
+        status,
+        note,
+      });
+      if (!member) {
+        return jsonError("This check-in link is not valid.", 404);
+      }
+      return jsonOk({ member: publicMember(member) });
+    } catch {
+      return jsonError("Could not save reply", 500);
+    }
   }
-  if (!memberId && !name) {
-    return Response.json({ error: "Pick or type your name" }, { status: 400, headers: noStore });
+
+  if (!name) {
+    return jsonError("Use your private check-in link, or type your name if you are not on the list.", 400);
   }
 
   try {
-    const member = await rsvp({
+    const member = await rsvpWalkUp({
       calloutId: id,
-      memberId: memberId || undefined,
-      name: name || undefined,
+      name,
       status,
       note,
     });
-    if (!member) {
-      return Response.json({ error: "Could not save reply" }, { status: 404, headers: noStore });
-    }
-    return Response.json({ member }, { headers: noStore });
+    return jsonOk({ member: publicMember(member), token: member.token });
   } catch (error) {
-    const message = error instanceof Error ? error.message : "Could not save reply";
-    const http = message === "Crew list is full" ? 429 : 500;
-    return Response.json({ error: message }, { status: http, headers: noStore });
+    return publicFailure(error, "Could not save reply", {
+      "Crew list is full": 429,
+      "Use your private check-in link": 409,
+    });
   }
 }

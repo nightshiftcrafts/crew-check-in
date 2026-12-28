@@ -1,9 +1,20 @@
-export type MemberStatus = "pending" | "in" | "out";
+export type MemberStatus = "pending" | "in" | "late" | "out";
 
 export type Member = {
   id: string;
   calloutId: string;
   name: string;
+  role: string;
+  phone: string;
+  status: MemberStatus;
+  note: string;
+  repliedAt: string | null;
+  token: string;
+};
+
+export type PublicMember = {
+  name: string;
+  role: string;
   status: MemberStatus;
   note: string;
   repliedAt: string | null;
@@ -20,6 +31,7 @@ export type Callout = {
 
 export type CalloutSummary = Callout & {
   confirmed: number;
+  late: number;
   out: number;
   pending: number;
   total: number;
@@ -27,4 +39,8 @@ export type CalloutSummary = Callout & {
 
 export type CalloutDetail = Callout & {
   members: Member[];
+};
+
+export type PublicCallout = Callout & {
+  me: PublicMember | null;
 };

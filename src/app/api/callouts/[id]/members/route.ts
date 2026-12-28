@@ -1,10 +1,10 @@
+import { jsonError, jsonOk, publicFailure } from "@/lib/http";
 import { isSafeId } from "@/lib/ids";
+import { requireLead } from "@/lib/lead-auth";
 import { clip, isStatus, LIMITS } from "@/lib/limits";
-import { addMember, getCallout, removeMember, setMemberStatus } from "@/lib/store";
+import { addMember, getCallout, removeMember, setMemberStatus, updateMember } from "@/lib/store";
 
 export const dynamic = "force-dynamic";
-
-const noStore = { "cache-control": "no-store" };
 
 async function readBody(request: Request): Promise<Record<string, unknown> | null> {
   try {
@@ -18,29 +18,38 @@ export async function POST(
   request: Request,
   context: { params: Promise<{ id: string }> },
 ) {
+  const denied = await requireLead(request);
+  if (denied) return denied;
+
   const { id } = await context.params;
   if (!isSafeId(id)) {
-    return Response.json({ error: "Not found" }, { status: 404, headers: noStore });
+    return jsonError("Not found", 404);
   }
-  const callout = await getCallout(id);
-  if (!callout) {
-    return Response.json({ error: "Not found" }, { status: 404, headers: noStore });
+  try {
+    const callout = await getCallout(id);
+    if (!callout) {
+      return jsonError("Not found", 404);
+    }
+  } catch {
+    return jsonError("Could not add person", 500);
   }
   const body = await readBody(request);
   if (!body) {
-    return Response.json({ error: "Bad JSON" }, { status: 400, headers: noStore });
+    return jsonError("Bad JSON", 400);
   }
   const name = clip(body.name, LIMITS.memberName);
   if (!name) {
-    return Response.json({ error: "Name is required" }, { status: 400, headers: noStore });
+    return jsonError("Name is required", 400);
   }
   try {
-    const member = await addMember(id, name);
-    return Response.json({ member }, { status: 201, headers: noStore });
+    const member = await addMember(id, {
+      name,
+      role: clip(body.role, LIMITS.memberRole),
+      phone: clip(body.phone, LIMITS.memberPhone),
+    });
+    return jsonOk({ member }, 201);
   } catch (error) {
-    const message = error instanceof Error ? error.message : "Could not add person";
-    const status = message === "Crew list is full" ? 429 : 500;
-    return Response.json({ error: message }, { status, headers: noStore });
+    return publicFailure(error, "Could not add person", { "Crew list is full": 429 });
   }
 }
 
@@ -48,47 +57,85 @@ export async function PATCH(
   request: Request,
   context: { params: Promise<{ id: string }> },
 ) {
+  const denied = await requireLead(request);
+  if (denied) return denied;
+
   const { id } = await context.params;
   if (!isSafeId(id)) {
-    return Response.json({ error: "Not found" }, { status: 404, headers: noStore });
+    return jsonError("Not found", 404);
   }
   const body = await readBody(request);
   if (!body) {
-    return Response.json({ error: "Bad JSON" }, { status: 400, headers: noStore });
+    return jsonError("Bad JSON", 400);
   }
   const memberId = clip(body.memberId, 40);
-  if (!isSafeId(memberId) || !isStatus(body.status)) {
-    return Response.json({ error: "memberId and status are required" }, { status: 400, headers: noStore });
+  if (!isSafeId(memberId)) {
+    return jsonError("memberId is required", 400);
   }
-  const note = body.note === undefined ? undefined : clip(body.note, LIMITS.memberNote);
-  const member = await setMemberStatus({
-    calloutId: id,
-    memberId,
-    status: body.status,
-    note,
-  });
-  if (!member) {
-    return Response.json({ error: "Not found" }, { status: 404, headers: noStore });
+
+  try {
+    if (body.name !== undefined || body.role !== undefined || body.phone !== undefined) {
+      const name = clip(body.name, LIMITS.memberName);
+      if (!name) {
+        return jsonError("Name is required", 400);
+      }
+      const member = await updateMember({
+        calloutId: id,
+        memberId,
+        name,
+        role: clip(body.role, LIMITS.memberRole),
+        phone: clip(body.phone, LIMITS.memberPhone),
+      });
+      if (!member) {
+        return jsonError("Not found", 404);
+      }
+      if (body.status === undefined) {
+        return jsonOk({ member });
+      }
+    }
+
+    if (!isStatus(body.status)) {
+      return jsonError("memberId and status are required", 400);
+    }
+    const note = body.note === undefined ? undefined : clip(body.note, LIMITS.memberNote);
+    const member = await setMemberStatus({
+      calloutId: id,
+      memberId,
+      status: body.status,
+      note,
+    });
+    if (!member) {
+      return jsonError("Not found", 404);
+    }
+    return jsonOk({ member });
+  } catch {
+    return jsonError("Could not update person", 500);
   }
-  return Response.json({ member }, { headers: noStore });
 }
 
 export async function DELETE(
   request: Request,
   context: { params: Promise<{ id: string }> },
 ) {
+  const denied = await requireLead(request);
+  if (denied) return denied;
+
   const { id } = await context.params;
   if (!isSafeId(id)) {
-    return Response.json({ error: "Not found" }, { status: 404, headers: noStore });
+    return jsonError("Not found", 404);
   }
   const url = new URL(request.url);
   const memberId = clip(url.searchParams.get("memberId"), 40);
   if (!isSafeId(memberId)) {
-    return Response.json({ error: "memberId is required" }, { status: 400, headers: noStore });
+    return jsonError("memberId is required", 400);
   }
-  const removed = await removeMember(id, memberId);
-  if (!removed) {
-    return Response.json({ error: "Not found" }, { status: 404, headers: noStore });
+  try {
+    const removed = await removeMember(id, memberId);
+    if (!removed) {
+      return jsonError("Not found", 404);
+    }
+    return jsonOk({ ok: true });
+  } catch {
+    return jsonError("Could not remove person", 500);
   }
-  return Response.json({ ok: true }, { headers: noStore });
 }

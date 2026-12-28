@@ -1,4 +1,4 @@
-import { leadTokenMatches } from "@/lib/lead-auth";
+import { expectedLeadToken, leadTokenMatches, normalizeLeadToken } from "@/lib/lead-auth";
 import { LeadBoard } from "../../lead-board";
 
 export const dynamic = "force-dynamic";
@@ -9,7 +9,20 @@ export default async function LeadPage({
   params: Promise<{ token: string }>;
 }) {
   const { token } = await params;
-  const ok = await leadTokenMatches(decodeURIComponent(token));
+  const given = normalizeLeadToken(token);
+  const expected = await expectedLeadToken();
+  if (!expected) {
+    return (
+      <main>
+        <p className="eyebrow">Field crew</p>
+        <h1>Crew Check-In</h1>
+        <section className="card">
+          <p className="err">Lead link is not set up.</p>
+        </section>
+      </main>
+    );
+  }
+  const ok = await leadTokenMatches(given);
   if (!ok) {
     return (
       <main>
@@ -21,5 +34,5 @@ export default async function LeadPage({
       </main>
     );
   }
-  return <LeadBoard leadToken={decodeURIComponent(token)} />;
+  return <LeadBoard leadToken={given} />;
 }

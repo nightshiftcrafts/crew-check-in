@@ -43,10 +43,22 @@ export async function expectedLeadToken(): Promise<string | null> {
   return localLeadToken();
 }
 
+export function normalizeLeadToken(raw: string): string {
+  let value = raw.trim();
+  if (!value) return "";
+  try {
+    value = decodeURIComponent(value).trim();
+  } catch {
+    // Keep the trimmed raw value when it is not valid URI encoding.
+  }
+  return value;
+}
+
 export async function leadTokenMatches(given: string): Promise<boolean> {
   const expected = await expectedLeadToken();
-  if (!expected || !given) return false;
-  return tokensMatch(given, expected);
+  const token = normalizeLeadToken(given);
+  if (!expected || !token) return false;
+  return tokensMatch(token, expected);
 }
 
 export async function requireLead(request: Request): Promise<Response | null> {

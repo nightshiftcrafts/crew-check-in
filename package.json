@@ -7,7 +7,7 @@
     "build": "next build && node scripts/migrate.mjs",
     "start": "next start",
     "lint": "eslint",
-    "test": "npx --yes tsx --test src/lib/lead-auth.test.ts"
+    "test": "npx --yes tsx --test src/lib/lead-auth.test.ts src/lib/board-format.test.ts"
   },
   "dependencies": {
     "@electric-sql/pglite": "^0.6.4",

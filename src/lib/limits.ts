@@ -7,9 +7,13 @@ export const LIMITS = {
   memberRole: 80,
   memberPhone: 40,
   memberNote: 160,
+  memberEta: 20,
   crewPaste: 4000,
+  templateName: 80,
   maxCallouts: 40,
   maxMembers: 120,
+  maxRoster: 200,
+  maxTemplates: 40,
 } as const;
 
 export function clip(value: unknown, max: number): string {

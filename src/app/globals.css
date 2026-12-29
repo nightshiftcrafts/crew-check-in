@@ -344,8 +344,57 @@ button:disabled {
 
 .eta {
   display: grid;
-  grid-template-columns: repeat(3, minmax(0, 1fr));
+  grid-template-columns: repeat(2, minmax(0, 1fr));
   gap: 8px;
+}
+
+.checkin-stamp {
+  margin: 8px 0;
+  font-weight: 700;
+}
+
+.late-banner {
+  margin: 8px 0 10px;
+  padding: 10px 12px;
+  border-radius: 12px;
+  background: var(--late-bg);
+  border: 1px solid #8a6a16;
+  color: var(--late);
+  font-weight: 700;
+}
+
+.primary-actions button,
+.primary-actions .btn {
+  flex: 1 1 140px;
+  min-height: 52px;
+  font-weight: 700;
+}
+
+.saved-list {
+  display: grid;
+  gap: 10px;
+  margin: 10px 0 14px;
+}
+
+.saved-person {
+  display: grid;
+  gap: 8px;
+  border: 1px solid var(--line);
+  border-radius: 14px;
+  padding: 12px;
+  background: var(--bg-elev);
+}
+
+.check-row {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  min-height: 48px;
+}
+
+.check-row input {
+  width: 22px;
+  min-height: 22px;
 }
 
 .callout-switch {
@@ -402,6 +451,10 @@ button:disabled {
 
   .home-grid {
     grid-template-columns: 1fr 1fr;
+  }
+
+  .eta {
+    grid-template-columns: repeat(4, minmax(0, 1fr));
   }
 }
 

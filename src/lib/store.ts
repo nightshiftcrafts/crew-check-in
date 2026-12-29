@@ -5,10 +5,13 @@ import type {
   Callout,
   CalloutDetail,
   CalloutSummary,
+  CalloutTemplate,
+  CrewDraft,
   Member,
   MemberStatus,
   PublicCallout,
   PublicMember,
+  RosterPerson,
 } from "./types";
 
 type CalloutRow = {
@@ -28,8 +31,26 @@ type MemberRow = {
   phone: string | null;
   status: string;
   note: string;
+  eta: string | null;
   replied_at: Date | string | null;
   token: string | null;
+};
+
+type RosterRow = {
+  id: string;
+  name: string;
+  role: string | null;
+  phone: string | null;
+};
+
+type TemplateRow = {
+  id: string;
+  name: string;
+  job_name: string;
+  call_time: string;
+  location: string;
+  notes: string;
+  crew_json: string;
 };
 
 type SummaryRow = CalloutRow & {
@@ -41,7 +62,7 @@ type SummaryRow = CalloutRow & {
 };
 
 const MEMBER_COLUMNS =
-  "id, callout_id, name, role, phone, status, note, replied_at, token";
+  "id, callout_id, name, role, phone, status, note, eta, replied_at, token";
 
 function iso(value: Date | string | null): string | null {
   if (value == null) return null;
@@ -75,6 +96,7 @@ function mapMember(row: MemberRow): Member {
     phone: row.phone ?? "",
     status: asStatus(row.status),
     note: row.note,
+    eta: row.eta ?? "",
     repliedAt: iso(row.replied_at),
     token: row.token ?? "",
   };
@@ -87,8 +109,76 @@ function mapPublicMember(row: MemberRow): PublicMember {
     role: member.role,
     status: member.status,
     note: member.note,
+    eta: member.eta,
     repliedAt: member.repliedAt,
   };
+}
+
+function mapRoster(row: RosterRow): RosterPerson {
+  return {
+    id: row.id,
+    name: row.name,
+    role: row.role ?? "",
+    phone: row.phone ?? "",
+  };
+}
+
+function parseCrewJson(raw: string): CrewDraft[] {
+  try {
+    const parsed = JSON.parse(raw) as unknown;
+    if (!Array.isArray(parsed)) return [];
+    return parsed
+      .map((item) => {
+        if (!item || typeof item !== "object") return null;
+        const row = item as Record<string, unknown>;
+        const name = typeof row.name === "string" ? row.name.trim() : "";
+        if (!name) return null;
+        return {
+          name,
+          role: typeof row.role === "string" ? row.role : "",
+          phone: typeof row.phone === "string" ? row.phone : "",
+        };
+      })
+      .filter((item): item is CrewDraft => item !== null);
+  } catch {
+    return [];
+  }
+}
+
+function mapTemplate(row: TemplateRow): CalloutTemplate {
+  return {
+    id: row.id,
+    name: row.name,
+    jobName: row.job_name,
+    callTime: row.call_time,
+    location: row.location,
+    notes: row.notes,
+    crew: parseCrewJson(row.crew_json),
+  };
+}
+
+function mergeCrew(crew: CrewDraft[], crewText: string): CrewDraft[] {
+  const seen = new Set<string>();
+  const merged: CrewDraft[] = [];
+  for (const person of crew) {
+    const name = person.name.trim().slice(0, LIMITS.memberName);
+    if (!name) continue;
+    const key = name.toLowerCase();
+    if (seen.has(key)) continue;
+    seen.add(key);
+    merged.push({
+      name,
+      role: (person.role ?? "").trim().slice(0, LIMITS.memberRole),
+      phone: (person.phone ?? "").trim().slice(0, LIMITS.memberPhone),
+    });
+  }
+  for (const name of parseCrewList(crewText)) {
+    const key = name.toLowerCase();
+    if (seen.has(key)) continue;
+    seen.add(key);
+    merged.push({ name, role: "", phone: "" });
+  }
+  return merged.slice(0, LIMITS.maxMembers);
 }
 
 function num(value: string | number): number {
@@ -187,27 +277,46 @@ export async function createCallout(input: {
   location: string;
   notes: string;
   crewText: string;
+  crew?: CrewDraft[];
 }): Promise<CalloutDetail> {
   const countRows = await sql<{ n: string | number }>("select count(*) as n from callouts");
   if (num(countRows[0]?.n ?? 0) >= LIMITS.maxCallouts) {
     throw new Error("Too many callouts");
   }
-  const names = parseCrewList(input.crewText).slice(0, LIMITS.maxMembers);
+  const crew = mergeCrew(input.crew ?? [], input.crewText);
   const id = newId(8);
   await sql(
     `insert into callouts (id, job_name, call_time, location, notes)
      values ($1, $2, $3, $4, $5)`,
     [id, input.jobName, input.callTime, input.location, input.notes],
   );
-  for (const name of names) {
+  for (const person of crew) {
     await sql(
-      `insert into members (id, callout_id, name, status, token) values ($1, $2, $3, 'pending', $4)`,
-      [newId(10), id, name, newToken()],
+      `insert into members (id, callout_id, name, role, phone, status, token)
+       values ($1, $2, $3, $4, $5, 'pending', $6)`,
+      [newId(10), id, person.name, person.role, person.phone, newToken()],
     );
   }
   const created = await getCallout(id);
   if (!created) throw new Error("Callout was not saved");
   return created;
+}
+
+export async function duplicateCallout(id: string): Promise<CalloutDetail | null> {
+  const source = await getCallout(id);
+  if (!source) return null;
+  return createCallout({
+    jobName: source.jobName,
+    callTime: source.callTime,
+    location: source.location,
+    notes: source.notes,
+    crewText: "",
+    crew: source.members.map((member) => ({
+      name: member.name,
+      role: member.role,
+      phone: member.phone,
+    })),
+  });
 }
 
 export async function updateCallout(
@@ -305,16 +414,23 @@ export async function setMemberStatus(input: {
   memberId: string;
   status: MemberStatus;
   note?: string;
+  eta?: string;
 }): Promise<Member | null> {
   const note = input.note ?? null;
+  const eta = input.status === "late" ? (input.eta ?? null) : "";
   const rows = await sql<MemberRow>(
     `update members
      set status = $3,
          note = case when $4::text is null then note else $4 end,
+         eta = case
+           when $3 <> 'late' then ''
+           when $5::text is null then eta
+           else $5
+         end,
          replied_at = case when $3 = 'pending' then null else now() end
      where id = $1 and callout_id = $2
      returning ${MEMBER_COLUMNS}`,
-    [input.memberId, input.calloutId, input.status, note],
+    [input.memberId, input.calloutId, input.status, note, eta],
   );
   return rows[0] ? mapMember(rows[0]) : null;
 }
@@ -324,6 +440,7 @@ export async function rsvpWithToken(input: {
   token: string;
   status: MemberStatus;
   note: string;
+  eta: string;
 }): Promise<Member | null> {
   await ensureMemberTokens();
   const rows = await sql<MemberRow>(
@@ -338,6 +455,7 @@ export async function rsvpWithToken(input: {
     memberId: rows[0].id,
     status: input.status,
     note: input.note,
+    eta: input.eta,
   });
 }
 
@@ -346,6 +464,7 @@ export async function rsvpWalkUp(input: {
   name: string;
   status: MemberStatus;
   note: string;
+  eta: string;
 }): Promise<Member> {
   const existing = await findMemberByName(input.calloutId, input.name);
   if (existing) {
@@ -357,7 +476,129 @@ export async function rsvpWalkUp(input: {
     memberId: member.id,
     status: input.status,
     note: input.note,
+    eta: input.eta,
   });
   if (!updated) throw new Error("Could not save reply");
   return updated;
+}
+
+export async function listRoster(): Promise<RosterPerson[]> {
+  const rows = await sql<RosterRow>(
+    `select id, name, role, phone from crew_roster order by lower(name) asc`,
+  );
+  return rows.map(mapRoster);
+}
+
+export async function saveRosterPerson(input: CrewDraft & { id?: string }): Promise<RosterPerson> {
+  const name = input.name.trim();
+  const role = input.role.trim();
+  const phone = input.phone.trim();
+  if (input.id) {
+    const rows = await sql<RosterRow>(
+      `update crew_roster
+       set name = $2, role = $3, phone = $4, updated_at = now()
+       where id = $1
+       returning id, name, role, phone`,
+      [input.id, name, role, phone],
+    );
+    if (!rows[0]) throw new Error("Not found");
+    return mapRoster(rows[0]);
+  }
+
+  const existing = await sql<RosterRow>(
+    `select id, name, role, phone from crew_roster where lower(name) = lower($1) limit 1`,
+    [name],
+  );
+  if (existing[0]) {
+    const rows = await sql<RosterRow>(
+      `update crew_roster
+       set name = $2, role = $3, phone = $4, updated_at = now()
+       where id = $1
+       returning id, name, role, phone`,
+      [existing[0].id, name, role, phone],
+    );
+    if (!rows[0]) throw new Error("Crew member was not saved");
+    return mapRoster(rows[0]);
+  }
+
+  const countRows = await sql<{ n: string | number }>("select count(*) as n from crew_roster");
+  if (num(countRows[0]?.n ?? 0) >= LIMITS.maxRoster) {
+    throw new Error("Saved crew is full");
+  }
+  const id = newId(10);
+  await sql(
+    `insert into crew_roster (id, name, role, phone) values ($1, $2, $3, $4)`,
+    [id, name, role, phone],
+  );
+  const rows = await sql<RosterRow>(
+    `select id, name, role, phone from crew_roster where id = $1`,
+    [id],
+  );
+  if (!rows[0]) throw new Error("Crew member was not saved");
+  return mapRoster(rows[0]);
+}
+
+export async function removeRosterPerson(id: string): Promise<boolean> {
+  const rows = await sql<{ id: string }>(
+    `delete from crew_roster where id = $1 returning id`,
+    [id],
+  );
+  return rows.length > 0;
+}
+
+export async function listTemplates(): Promise<CalloutTemplate[]> {
+  const rows = await sql<TemplateRow>(
+    `select id, name, job_name, call_time, location, notes, crew_json
+     from callout_templates
+     order by created_at desc`,
+  );
+  return rows.map(mapTemplate);
+}
+
+export async function saveTemplate(input: {
+  id?: string;
+  name: string;
+  jobName: string;
+  callTime: string;
+  location: string;
+  notes: string;
+  crew: CrewDraft[];
+}): Promise<CalloutTemplate> {
+  const crewJson = JSON.stringify(mergeCrew(input.crew, ""));
+  if (input.id) {
+    const rows = await sql<TemplateRow>(
+      `update callout_templates
+       set name = $2, job_name = $3, call_time = $4, location = $5, notes = $6, crew_json = $7
+       where id = $1
+       returning id, name, job_name, call_time, location, notes, crew_json`,
+      [input.id, input.name, input.jobName, input.callTime, input.location, input.notes, crewJson],
+    );
+    if (!rows[0]) throw new Error("Not found");
+    return mapTemplate(rows[0]);
+  }
+  const countRows = await sql<{ n: string | number }>("select count(*) as n from callout_templates");
+  if (num(countRows[0]?.n ?? 0) >= LIMITS.maxTemplates) {
+    throw new Error("Too many templates");
+  }
+  const id = newId(10);
+  await sql(
+    `insert into callout_templates (id, name, job_name, call_time, location, notes, crew_json)
+     values ($1, $2, $3, $4, $5, $6, $7)`,
+    [id, input.name, input.jobName, input.callTime, input.location, input.notes, crewJson],
+  );
+  const rows = await sql<TemplateRow>(
+    `select id, name, job_name, call_time, location, notes, crew_json
+     from callout_templates where id = $1`,
+    [id],
+  );
+  if (!rows[0]) throw new Error("Template was not saved");
+  return mapTemplate(rows[0]);
+}
+
+export async function removeTemplate(id: string): Promise<boolean> {
+  const rows = await sql<{ id: string }>(
+    `delete from callout_templates where id = $1 returning id`,
+    [id],
+  );
+  return rows.length > 0;
 }

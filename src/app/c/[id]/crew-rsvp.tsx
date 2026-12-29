@@ -2,10 +2,9 @@
 
 import { useEffect, useState } from "react";
 import { StatusPill } from "../../status-pill";
+import { LATE_ETAS, formatCheckInStamp } from "@/lib/board-format";
 import { statusLabel } from "@/lib/status";
-import type { MemberStatus, PublicCallout, PublicMember } from "@/lib/types";
-
-const ETA_CHIPS = ["+15 min", "+30 min", "+1 hr"] as const;
+import type { PublicCallout, PublicMember } from "@/lib/types";
 
 function formatWhen(value: string | null): string {
   if (!value) return "";
@@ -39,6 +38,7 @@ export function CrewRsvp({ calloutId, memberToken }: { calloutId: string; member
         setDetail(data.callout);
         if (data.callout.me) {
           setNote(data.callout.me.note);
+          setEta(data.callout.me.eta);
           if (data.callout.me.status !== "pending") {
             setSaved(data.callout.me);
           }
@@ -53,11 +53,6 @@ export function CrewRsvp({ calloutId, memberToken }: { calloutId: string; member
       cancelled = true;
     };
   }, [calloutId, memberToken]);
-
-  function composedNote(status: MemberStatus): string {
-    if (status !== "late") return note.trim();
-    return [eta, note.trim()].filter(Boolean).join(" · ");
-  }
 
   async function submit(status: "in" | "late" | "out") {
     if (!detail) return;
@@ -80,7 +75,8 @@ export function CrewRsvp({ calloutId, memberToken }: { calloutId: string; member
           token: token || undefined,
           name: token ? undefined : name,
           status,
-          note: composedNote(status),
+          note: note.trim(),
+          eta: status === "late" ? eta : "",
         }),
       });
       const data = (await res.json()) as { member?: PublicMember; token?: string; error?: string };
@@ -153,9 +149,11 @@ export function CrewRsvp({ calloutId, memberToken }: { calloutId: string; member
       {!showForm && saved ? (
         <section className="card">
           <StatusPill status={saved.status} />
+          <p className="checkin-stamp">{formatCheckInStamp(saved.status, saved.repliedAt)}</p>
           <p style={{ marginTop: 12 }}>
             {saved.name}: <b>{statusLabel(saved.status)}</b>
           </p>
+          {saved.status === "late" && saved.eta ? <p className="late-banner">ETA {saved.eta}</p> : null}
           {saved.note ? <p>Note: {saved.note}</p> : null}
           {saved.repliedAt ? <p className="tiny">Recorded {formatWhen(saved.repliedAt)}</p> : null}
           <p className="ok">Saved. You can update this if plans change.</p>
@@ -206,7 +204,7 @@ export function CrewRsvp({ calloutId, memberToken }: { calloutId: string; member
                 <div className="stack">
                   <p className="tiny">Quick ETA</p>
                   <div className="eta">
-                    {ETA_CHIPS.map((chip) => (
+                    {LATE_ETAS.map((chip) => (
                       <button
                         key={chip}
                         type="button"
@@ -217,6 +215,13 @@ export function CrewRsvp({ calloutId, memberToken }: { calloutId: string; member
                       </button>
                     ))}
                   </div>
+                  <label htmlFor="lateNote">Optional note</label>
+                  <input
+                    id="lateNote"
+                    value={note}
+                    onChange={(e) => setNote(e.target.value)}
+                    placeholder="Stuck in traffic, parking, etc."
+                  />
                   <button
                     type="button"
                     className="btn-primary btn-late"
@@ -235,13 +240,17 @@ export function CrewRsvp({ calloutId, memberToken }: { calloutId: string; member
               >
                 Can&apos;t Make It
               </button>
-              <label htmlFor="note">Optional note</label>
-              <input
-                id="note"
-                value={note}
-                onChange={(e) => setNote(e.target.value)}
-                placeholder="Gate code, delay reason, etc."
-              />
+              {!lateOpen ? (
+                <>
+                  <label htmlFor="note">Optional note</label>
+                  <input
+                    id="note"
+                    value={note}
+                    onChange={(e) => setNote(e.target.value)}
+                    placeholder="Gate code, delay reason, etc."
+                  />
+                </>
+              ) : null}
             </>
           ) : null}
         </section>

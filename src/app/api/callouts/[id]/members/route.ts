@@ -98,11 +98,13 @@ export async function PATCH(
       return jsonError("memberId and status are required", 400);
     }
     const note = body.note === undefined ? undefined : clip(body.note, LIMITS.memberNote);
+    const eta = body.eta === undefined ? undefined : clip(body.eta, LIMITS.memberEta);
     const member = await setMemberStatus({
       calloutId: id,
       memberId,
       status: body.status,
       note,
+      eta,
     });
     if (!member) {
       return jsonError("Not found", 404);

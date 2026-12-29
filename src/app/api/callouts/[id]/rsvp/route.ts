@@ -1,5 +1,6 @@
 import { jsonError, jsonOk, publicFailure } from "@/lib/http";
 import { isSafeId, isSafeToken } from "@/lib/ids";
+import { isLateEta } from "@/lib/board-format";
 import { clip, isStatus, LIMITS } from "@/lib/limits";
 import { getPublicCallout, rsvpWalkUp, rsvpWithToken } from "@/lib/store";
 import type { PublicMember } from "@/lib/types";
@@ -11,6 +12,7 @@ function publicMember(member: {
   role: string;
   status: PublicMember["status"];
   note: string;
+  eta: string;
   repliedAt: string | null;
 }): PublicMember {
   return {
@@ -18,6 +20,7 @@ function publicMember(member: {
     role: member.role,
     status: member.status,
     note: member.note,
+    eta: member.eta,
     repliedAt: member.repliedAt,
   };
 }
@@ -55,6 +58,8 @@ export async function POST(
   const token = clip(body.token, 64);
   const name = clip(body.name, LIMITS.memberName);
   const note = clip(body.note, LIMITS.memberNote);
+  const etaRaw = clip(body.eta, LIMITS.memberEta);
+  const eta = status === "late" && isLateEta(etaRaw) ? etaRaw : "";
 
   if (token) {
     if (!isSafeToken(token)) {
@@ -66,6 +71,7 @@ export async function POST(
         token,
         status,
         note,
+        eta,
       });
       if (!member) {
         return jsonError("This check-in link is not valid.", 404);
@@ -86,6 +92,7 @@ export async function POST(
       name,
       status,
       note,
+      eta,
     });
     return jsonOk({ member: publicMember(member), token: member.token });
   } catch (error) {

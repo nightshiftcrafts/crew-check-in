@@ -2,16 +2,22 @@
 
 import { useCallback, useEffect, useMemo, useState } from "react";
 import { StatusPill } from "./status-pill";
-import type { CalloutDetail, CalloutSummary, Member, MemberStatus } from "@/lib/types";
+import {
+  calloutSummaryText,
+  formatCheckInStamp,
+  smsHref,
+} from "@/lib/board-format";
+import type {
+  CalloutDetail,
+  CalloutSummary,
+  CalloutTemplate,
+  CrewDraft,
+  Member,
+  MemberStatus,
+  RosterPerson,
+} from "@/lib/types";
 
 type Filter = "all" | MemberStatus;
-
-function formatWhen(value: string | null): string {
-  if (!value) return "";
-  const date = new Date(value);
-  if (Number.isNaN(date.getTime())) return value;
-  return date.toLocaleString();
-}
 
 async function copyText(text: string): Promise<boolean> {
   try {
@@ -28,16 +34,13 @@ async function copyText(text: string): Promise<boolean> {
   }
 }
 
-function smsHref(phone: string, body: string): string {
-  const dest = phone.replace(/[^\d+]/g, "");
-  return dest ? `sms:${dest}?&body=${encodeURIComponent(body)}` : `sms:?&body=${encodeURIComponent(body)}`;
-}
-
 export function LeadBoard({ leadToken }: { leadToken: string }) {
   const leadHeaders = { "x-lead-token": leadToken };
   const [callouts, setCallouts] = useState<CalloutSummary[]>([]);
   const [selectedId, setSelectedId] = useState("ces2027");
   const [detail, setDetail] = useState<CalloutDetail | null>(null);
+  const [roster, setRoster] = useState<RosterPerson[]>([]);
+  const [templates, setTemplates] = useState<CalloutTemplate[]>([]);
   const [filter, setFilter] = useState<Filter>("all");
   const [error, setError] = useState("");
   const [flash, setFlash] = useState("");
@@ -46,11 +49,13 @@ export function LeadBoard({ leadToken }: { leadToken: string }) {
   const [addName, setAddName] = useState("");
   const [addRole, setAddRole] = useState("");
   const [addPhone, setAddPhone] = useState("");
+  const [saveAddedToRoster, setSaveAddedToRoster] = useState(true);
   const [jobName, setJobName] = useState("");
   const [callTime, setCallTime] = useState("");
   const [location, setLocation] = useState("");
   const [notes, setNotes] = useState("");
   const [crewText, setCrewText] = useState("");
+  const [pickedIds, setPickedIds] = useState<string[]>([]);
   const [editJob, setEditJob] = useState("");
   const [editTime, setEditTime] = useState("");
   const [editLocation, setEditLocation] = useState("");
@@ -60,6 +65,11 @@ export function LeadBoard({ leadToken }: { leadToken: string }) {
   const [editName, setEditName] = useState("");
   const [editRole, setEditRole] = useState("");
   const [editPhone, setEditPhone] = useState("");
+  const [rosterName, setRosterName] = useState("");
+  const [rosterRole, setRosterRole] = useState("");
+  const [rosterPhone, setRosterPhone] = useState("");
+  const [editingRosterId, setEditingRosterId] = useState("");
+  const [templateName, setTemplateName] = useState("");
   const [origin, setOrigin] = useState("");
 
   useEffect(() => {
@@ -94,16 +104,37 @@ export function LeadBoard({ leadToken }: { leadToken: string }) {
     setEditNotes(data.callout.notes);
   }, [leadToken]);
 
+  const loadRoster = useCallback(async () => {
+    const res = await fetch("/api/roster", {
+      cache: "no-store",
+      headers: { "x-lead-token": leadToken },
+    });
+    if (!res.ok) throw new Error("Could not load saved crew");
+    const data = (await res.json()) as { roster: RosterPerson[] };
+    setRoster(data.roster);
+  }, [leadToken]);
+
+  const loadTemplates = useCallback(async () => {
+    const res = await fetch("/api/templates", {
+      cache: "no-store",
+      headers: { "x-lead-token": leadToken },
+    });
+    if (!res.ok) throw new Error("Could not load templates");
+    const data = (await res.json()) as { templates: CalloutTemplate[] };
+    setTemplates(data.templates);
+  }, [leadToken]);
+
   const refresh = useCallback(async () => {
     try {
       const list = await loadList();
       const id = selectedId || list[0]?.id;
       if (id) await loadDetail(id);
+      await Promise.all([loadRoster(), loadTemplates()]);
       setError("");
     } catch (err) {
       setError(err instanceof Error ? err.message : "Refresh failed");
     }
-  }, [loadDetail, loadList, selectedId]);
+  }, [loadDetail, loadList, loadRoster, loadTemplates, selectedId]);
 
   useEffect(() => {
     void refresh();
@@ -127,6 +158,9 @@ export function LeadBoard({ leadToken }: { leadToken: string }) {
   const visible = members.filter((m) => (filter === "all" ? true : m.status === filter));
   const progress = counts.total ? Math.round((counts.confirmed / counts.total) * 100) : 0;
   const groupLink = detail && origin ? `${origin}/c/${detail.id}` : "";
+  const pickedCrew: CrewDraft[] = roster
+    .filter((person) => pickedIds.includes(person.id))
+    .map((person) => ({ name: person.name, role: person.role, phone: person.phone }));
 
   function personalLink(member: Member): string {
     if (!detail || !origin) return "";
@@ -166,6 +200,24 @@ export function LeadBoard({ leadToken }: { leadToken: string }) {
     }
   }
 
+  function applyTemplate(template: CalloutTemplate) {
+    setJobName(template.jobName);
+    setCallTime(template.callTime);
+    setLocation(template.location);
+    setNotes(template.notes);
+    const ids = roster
+      .filter((person) =>
+        template.crew.some((crew) => crew.name.toLowerCase() === person.name.toLowerCase()),
+      )
+      .map((person) => person.id);
+    setPickedIds(ids);
+    const extras = template.crew
+      .filter((crew) => !roster.some((person) => person.name.toLowerCase() === crew.name.toLowerCase()))
+      .map((crew) => crew.name);
+    setCrewText(extras.join("\n"));
+    setFlash(`Loaded template ${template.name}`);
+  }
+
   async function createNew(event: React.FormEvent) {
     event.preventDefault();
     setBusy(true);
@@ -174,7 +226,7 @@ export function LeadBoard({ leadToken }: { leadToken: string }) {
       const res = await fetch("/api/callouts", {
         method: "POST",
         headers: { "content-type": "application/json", ...leadHeaders },
-        body: JSON.stringify({ jobName, callTime, location, notes, crewText }),
+        body: JSON.stringify({ jobName, callTime, location, notes, crewText, crew: pickedCrew }),
       });
       const data = (await res.json()) as { callout?: CalloutDetail; error?: string };
       if (!res.ok || !data.callout) throw new Error(data.error || "Could not create callout");
@@ -183,6 +235,7 @@ export function LeadBoard({ leadToken }: { leadToken: string }) {
       setLocation("");
       setNotes("");
       setCrewText("");
+      setPickedIds([]);
       setSelectedId(data.callout.id);
       setDetail(data.callout);
       window.history.replaceState(null, "", `/lead/${encodeURIComponent(leadToken)}?id=${data.callout.id}`);
@@ -190,6 +243,75 @@ export function LeadBoard({ leadToken }: { leadToken: string }) {
       setFlash("Callout created");
     } catch (err) {
       setError(err instanceof Error ? err.message : "Could not create callout");
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  async function duplicateCurrent() {
+    if (!detail) return;
+    setBusy(true);
+    setError("");
+    try {
+      const res = await fetch(`/api/callouts/${detail.id}/duplicate`, {
+        method: "POST",
+        headers: leadHeaders,
+      });
+      const data = (await res.json()) as { callout?: CalloutDetail; error?: string };
+      if (!res.ok || !data.callout) throw new Error(data.error || "Could not duplicate callout");
+      setSelectedId(data.callout.id);
+      setDetail(data.callout);
+      window.history.replaceState(null, "", `/lead/${encodeURIComponent(leadToken)}?id=${data.callout.id}`);
+      await loadList();
+      setFlash("Callout duplicated");
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "Could not duplicate callout");
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  async function saveCurrentTemplate() {
+    if (!detail) return;
+    const name = templateName.trim() || detail.jobName;
+    setBusy(true);
+    try {
+      const res = await fetch("/api/templates", {
+        method: "POST",
+        headers: { "content-type": "application/json", ...leadHeaders },
+        body: JSON.stringify({
+          name,
+          jobName: detail.jobName,
+          callTime: detail.callTime,
+          location: detail.location,
+          notes: detail.notes,
+          crew: detail.members.map((member) => ({
+            name: member.name,
+            role: member.role,
+            phone: member.phone,
+          })),
+        }),
+      });
+      const data = (await res.json()) as { error?: string };
+      if (!res.ok) throw new Error(data.error || "Could not save template");
+      setTemplateName("");
+      await loadTemplates();
+      setFlash("Template saved");
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "Could not save template");
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  async function deleteTemplate(id: string) {
+    setBusy(true);
+    try {
+      const res = await fetch(`/api/templates/${id}`, { method: "DELETE", headers: leadHeaders });
+      if (!res.ok) throw new Error("Could not remove template");
+      await loadTemplates();
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "Could not remove template");
     } finally {
       setBusy(false);
     }
@@ -235,6 +357,14 @@ export function LeadBoard({ leadToken }: { leadToken: string }) {
       });
       const data = (await res.json()) as { error?: string };
       if (!res.ok) throw new Error(data.error || "Could not add person");
+      if (saveAddedToRoster) {
+        await fetch("/api/roster", {
+          method: "POST",
+          headers: { "content-type": "application/json", ...leadHeaders },
+          body: JSON.stringify({ name: addName, role: addRole, phone: addPhone }),
+        });
+        await loadRoster();
+      }
       setAddName("");
       setAddRole("");
       setAddPhone("");
@@ -301,6 +431,46 @@ export function LeadBoard({ leadToken }: { leadToken: string }) {
       await loadDetail(detail.id);
     } catch (err) {
       setError(err instanceof Error ? err.message : "Could not update status");
+    }
+  }
+
+  async function saveRoster(event: React.FormEvent) {
+    event.preventDefault();
+    if (!rosterName.trim()) return;
+    setBusy(true);
+    try {
+      const path = editingRosterId ? `/api/roster/${editingRosterId}` : "/api/roster";
+      const res = await fetch(path, {
+        method: editingRosterId ? "PATCH" : "POST",
+        headers: { "content-type": "application/json", ...leadHeaders },
+        body: JSON.stringify({ name: rosterName, role: rosterRole, phone: rosterPhone }),
+      });
+      const data = (await res.json()) as { error?: string };
+      if (!res.ok) throw new Error(data.error || "Could not save crew member");
+      setRosterName("");
+      setRosterRole("");
+      setRosterPhone("");
+      setEditingRosterId("");
+      await loadRoster();
+      setFlash("Saved crew updated");
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "Could not save crew member");
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  async function deleteRoster(id: string) {
+    setBusy(true);
+    try {
+      const res = await fetch(`/api/roster/${id}`, { method: "DELETE", headers: leadHeaders });
+      if (!res.ok) throw new Error("Could not remove saved crew");
+      setPickedIds((current) => current.filter((value) => value !== id));
+      await loadRoster();
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "Could not remove saved crew");
+    } finally {
+      setBusy(false);
     }
   }
 
@@ -388,6 +558,26 @@ export function LeadBoard({ leadToken }: { leadToken: string }) {
             <p>
               <span className="sms-badge">Manual Links · Carrier SMS not connected</span>
             </p>
+            <div className="actions">
+              <button type="button" className="btn-primary" onClick={() => void flashCopy("Callout summary", calloutSummaryText(detail), "summary")}>
+                {copiedId === "summary" ? "Copied" : "Copy Summary"}
+              </button>
+              <button type="button" disabled={busy} onClick={() => void duplicateCurrent()}>
+                Duplicate callout
+              </button>
+            </div>
+            <label htmlFor="templateName">Save as template</label>
+            <input
+              id="templateName"
+              value={templateName}
+              onChange={(e) => setTemplateName(e.target.value)}
+              placeholder={detail.jobName}
+            />
+            <p>
+              <button type="button" disabled={busy} onClick={() => void saveCurrentTemplate()}>
+                Save template
+              </button>
+            </p>
             {editingCallout ? (
               <form onSubmit={(event) => void saveCallout(event)}>
                 <label htmlFor="editJob">Job / Show Name</label>
@@ -446,8 +636,15 @@ export function LeadBoard({ leadToken }: { leadToken: string }) {
                   </div>
                   <StatusPill status={member.status} />
                 </div>
-                {member.note ? <p>{member.note}</p> : null}
-                {member.repliedAt ? <p className="tiny">{formatWhen(member.repliedAt)}</p> : null}
+                <p className="checkin-stamp">{formatCheckInStamp(member.status, member.repliedAt)}</p>
+                {member.status === "late" && (member.eta || member.note) ? (
+                  <p className="late-banner">
+                    {member.eta ? `ETA ${member.eta}` : "Running late"}
+                    {member.note ? ` · ${member.note}` : ""}
+                  </p>
+                ) : member.note ? (
+                  <p>{member.note}</p>
+                ) : null}
                 {editingMemberId === member.id ? (
                   <form onSubmit={(event) => void saveMember(event)}>
                     <label htmlFor={`name-${member.id}`}>Name</label>
@@ -475,43 +672,47 @@ export function LeadBoard({ leadToken }: { leadToken: string }) {
                     </div>
                   </form>
                 ) : (
-                  <div className="actions">
-                    <button
-                      type="button"
-                      onClick={() => void flashCopy("Personal link", personalLink(member), member.id)}
-                    >
-                      {copiedId === member.id ? "Copied" : "Copy Link"}
-                    </button>
-                    <a className="btn" href={smsHref(member.phone, personalMessage(member))}>
-                      Text
-                    </a>
-                    <button
-                      type="button"
-                      onClick={() => {
-                        setEditingMemberId(member.id);
-                        setEditName(member.name);
-                        setEditRole(member.role);
-                        setEditPhone(member.phone);
-                      }}
-                    >
-                      Edit
-                    </button>
-                    <button type="button" onClick={() => void setStatus(member, "in")}>
-                      Confirm
-                    </button>
-                    <button type="button" onClick={() => void setStatus(member, "late")}>
-                      Late
-                    </button>
-                    <button type="button" onClick={() => void setStatus(member, "out")}>
-                      Out
-                    </button>
-                    <button type="button" onClick={() => void setStatus(member, "pending")}>
-                      Pending
-                    </button>
-                    <button type="button" onClick={() => void removePerson(member)}>
-                      Remove
-                    </button>
-                  </div>
+                  <>
+                    <div className="actions primary-actions">
+                      <button
+                        type="button"
+                        onClick={() => void flashCopy("Personal link", personalLink(member), member.id)}
+                      >
+                        {copiedId === member.id ? "Copied" : "Copy Link"}
+                      </button>
+                      <a className="btn" href={smsHref(member.phone, personalMessage(member))}>
+                        Text
+                      </a>
+                    </div>
+                    <div className="actions">
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setEditingMemberId(member.id);
+                          setEditName(member.name);
+                          setEditRole(member.role);
+                          setEditPhone(member.phone);
+                        }}
+                      >
+                        Edit
+                      </button>
+                      <button type="button" onClick={() => void setStatus(member, "in")}>
+                        Confirm
+                      </button>
+                      <button type="button" onClick={() => void setStatus(member, "late")}>
+                        Late
+                      </button>
+                      <button type="button" onClick={() => void setStatus(member, "out")}>
+                        Out
+                      </button>
+                      <button type="button" onClick={() => void setStatus(member, "pending")}>
+                        Pending
+                      </button>
+                      <button type="button" onClick={() => void removePerson(member)}>
+                        Remove
+                      </button>
+                    </div>
+                  </>
                 )}
               </article>
             ))}
@@ -526,6 +727,15 @@ export function LeadBoard({ leadToken }: { leadToken: string }) {
               <input id="addRole" value={addRole} onChange={(e) => setAddRole(e.target.value)} />
               <label htmlFor="addPhone">Phone</label>
               <input id="addPhone" value={addPhone} onChange={(e) => setAddPhone(e.target.value)} />
+              <label className="check-row" htmlFor="saveAddedToRoster">
+                <input
+                  id="saveAddedToRoster"
+                  type="checkbox"
+                  checked={saveAddedToRoster}
+                  onChange={(e) => setSaveAddedToRoster(e.target.checked)}
+                />
+                Also save to crew roster
+              </label>
               <p>
                 <button type="submit" className="btn-primary" disabled={busy}>
                   Add crew
@@ -554,6 +764,91 @@ export function LeadBoard({ leadToken }: { leadToken: string }) {
       )}
 
       <section className="card">
+        <h2>Saved crew</h2>
+        <p className="tiny">Tap a name when creating a callout. Edit the roster here.</p>
+        <div className="saved-list">
+          {roster.map((person) => (
+            <article key={person.id} className="saved-person">
+              <div>
+                <b>{person.name}</b>
+                <p className="tiny">
+                  {person.role || "Role not set"}
+                  {person.phone ? ` · ${person.phone}` : ""}
+                </p>
+              </div>
+              <div className="actions">
+                <button
+                  type="button"
+                  onClick={() => {
+                    setEditingRosterId(person.id);
+                    setRosterName(person.name);
+                    setRosterRole(person.role);
+                    setRosterPhone(person.phone);
+                  }}
+                >
+                  Edit
+                </button>
+                <button type="button" onClick={() => void deleteRoster(person.id)}>
+                  Remove
+                </button>
+              </div>
+            </article>
+          ))}
+        </div>
+        <form onSubmit={(event) => void saveRoster(event)}>
+          <label htmlFor="rosterName">Name</label>
+          <input id="rosterName" value={rosterName} onChange={(e) => setRosterName(e.target.value)} />
+          <label htmlFor="rosterRole">Role</label>
+          <input id="rosterRole" value={rosterRole} onChange={(e) => setRosterRole(e.target.value)} />
+          <label htmlFor="rosterPhone">Phone</label>
+          <input id="rosterPhone" value={rosterPhone} onChange={(e) => setRosterPhone(e.target.value)} />
+          <div className="actions">
+            <button type="submit" className="btn-primary" disabled={busy}>
+              {editingRosterId ? "Save crew member" : "Add to saved crew"}
+            </button>
+            {editingRosterId ? (
+              <button
+                type="button"
+                onClick={() => {
+                  setEditingRosterId("");
+                  setRosterName("");
+                  setRosterRole("");
+                  setRosterPhone("");
+                }}
+              >
+                Cancel
+              </button>
+            ) : null}
+          </div>
+        </form>
+      </section>
+
+      <section className="card">
+        <h2>Templates</h2>
+        {templates.length === 0 ? <p className="muted">No templates yet. Save one from a callout.</p> : null}
+        <div className="saved-list">
+          {templates.map((template) => (
+            <article key={template.id} className="saved-person">
+              <div>
+                <b>{template.name}</b>
+                <p className="tiny">
+                  {template.jobName} · {template.crew.length} crew
+                </p>
+              </div>
+              <div className="actions">
+                <button type="button" onClick={() => applyTemplate(template)}>
+                  Use template
+                </button>
+                <button type="button" onClick={() => void deleteTemplate(template.id)}>
+                  Remove
+                </button>
+              </div>
+            </article>
+          ))}
+        </div>
+      </section>
+
+      <section className="card">
         <h2>New callout</h2>
         <form onSubmit={(event) => void createNew(event)}>
           <label htmlFor="jobName">Job / Show Name</label>
@@ -564,7 +859,27 @@ export function LeadBoard({ leadToken }: { leadToken: string }) {
           <input id="location" value={location} onChange={(e) => setLocation(e.target.value)} required />
           <label htmlFor="notes">Notes</label>
           <textarea id="notes" value={notes} onChange={(e) => setNotes(e.target.value)} />
-          <label htmlFor="crewText">Crew List (one name per line, or comma-separated)</label>
+          <p className="tiny">Saved crew · tap to add</p>
+          <div className="chips">
+            {roster.map((person) => {
+              const on = pickedIds.includes(person.id);
+              return (
+                <button
+                  key={person.id}
+                  type="button"
+                  className={on ? "chip-on" : ""}
+                  onClick={() =>
+                    setPickedIds((current) =>
+                      on ? current.filter((id) => id !== person.id) : [...current, person.id],
+                    )
+                  }
+                >
+                  {person.name}
+                </button>
+              );
+            })}
+          </div>
+          <label htmlFor="crewText">Ad-hoc crew (one name per line, or comma-separated)</label>
           <textarea id="crewText" value={crewText} onChange={(e) => setCrewText(e.target.value)} />
           <p>
             <button type="submit" className="btn-primary" disabled={busy}>

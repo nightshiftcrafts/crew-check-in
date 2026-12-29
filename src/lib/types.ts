@@ -8,6 +8,7 @@ export type Member = {
   phone: string;
   status: MemberStatus;
   note: string;
+  eta: string;
   repliedAt: string | null;
   token: string;
 };
@@ -17,6 +18,7 @@ export type PublicMember = {
   role: string;
   status: MemberStatus;
   note: string;
+  eta: string;
   repliedAt: string | null;
 };
 
@@ -43,4 +45,24 @@ export type CalloutDetail = Callout & {
 
 export type PublicCallout = Callout & {
   me: PublicMember | null;
+};
+
+export type CrewDraft = {
+  name: string;
+  role: string;
+  phone: string;
+};
+
+export type RosterPerson = CrewDraft & {
+  id: string;
+};
+
+export type CalloutTemplate = {
+  id: string;
+  name: string;
+  jobName: string;
+  callTime: string;
+  location: string;
+  notes: string;
+  crew: CrewDraft[];
 };
